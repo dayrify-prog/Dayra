@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import threading
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -111,7 +112,13 @@ def auto(a):
         con.execute("UPDATE competitors SET status='approved' WHERE client_id=? AND status='proposed'", (cid,))
         con.commit()
         pr.set(step="collect", detail="بيجمع إعلانات Google لكل منافس")
-        collect(SimpleNamespace(client=dom, all=False, only=None, max=100, gap=20, headed=False))
+        # after a refusal the next try goes on with the competitors that were not reached
+        rest = [r["domain"] for r in con.execute("""SELECT domain FROM competitors c WHERE client_id=? AND status='approved' AND NOT EXISTS(SELECT 1 FROM run_sources s
+            JOIN runs r ON r.id=s.run_id WHERE s.competitor_id=c.id AND s.status='ok' AND r.started_at>?)""", (cid, (datetime.now(timezone.utc) - timedelta(hours=20)).isoformat()))]
+        if rest:
+            collect(SimpleNamespace(client=dom, all=False, only=rest, max=100, gap=20, headed=False))
+    last = con.execute("SELECT max(id) FROM runs WHERE client_id=? AND kind='collect'", (cid,)).fetchone()[0]
+    refused = "discover" in steps and rest and con.execute("SELECT 1 FROM run_sources WHERE run_id=? AND status='blocked'", (last,)).fetchone()
     left = con.execute("""SELECT count(*) FROM client_ads x WHERE x.client_id=? AND NOT EXISTS(SELECT 1 FROM opinions o WHERE o.ad=x.ad AND o.client_id=x.client_id
         AND o.dna IS NOT NULL)""", (cid,)).fetchone()[0]
     if left:
@@ -119,6 +126,8 @@ def auto(a):
         free.analyze(dom, pr) if free.available() else ask_claude(prompt("B", dom), pr)
         if not con.execute("SELECT 1 FROM insights WHERE client_id=?", (cid,)).fetchone():
             sys.exit("التحليل ماتحفظش. دوس حلل الإعلانات تاني")
+    if refused:
+        sys.exit("Google وقف الطلبات من السيرفر مؤقتًا قبل ما نخلص كل المنافسين. اللي اتجمع محفوظ. استنى ساعتين على الأقل ودوس كمّل")
     if "count" in steps:
         pr.set(step="count", detail="بيعد نسخ الإعلانات على مهله")
         enrich(SimpleNamespace(client=dom, max=8, gap=25, headed=False))

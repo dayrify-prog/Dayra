@@ -236,6 +236,31 @@ class Public(unittest.TestCase):
             self.assertEqual(n, 1)   # an insight without real ads is dropped
             con.close()
 
+    def test_a_refusal_is_said_and_the_next_try_goes_on(self):
+        from adintel import cli
+        with tempfile.TemporaryDirectory() as tmp:
+            con = db.connect(Path(tmp) / "a.db")
+            cid = db.upsert_client(con, {"name": "c", "url": "https://c.com/", "country": "SA", "profile": {"niche": "x"}})
+            for d in ("one.com", "two.com"):
+                db.upsert_competitor(con, cid, {"name": d, "domain": d, "reason": "r", "status": "approved"})
+            con.commit()
+            asked = []
+
+            def fake(a):
+                run = db.new_run(con, cid, "collect")
+                asked.append(sorted(a.only))
+                for d, status in zip(sorted(a.only), ("ok", "blocked")):
+                    comp = con.execute("SELECT id FROM competitors WHERE domain=?", (d,)).fetchone()[0]
+                    cli.note(con, run, "google", d, status, 0, comp=comp)
+            with mock.patch.object(auto, "DATA", Path(tmp)), mock.patch.object(auto, "setup", lambda ref: (con, dict(con.execute("SELECT * FROM clients").fetchone()),
+                    [dict(r) for r in con.execute("SELECT * FROM competitors")])), mock.patch.object(auto, "collect", fake), mock.patch.object(auto, "enrich"):
+                with self.assertRaises(SystemExit) as e:
+                    auto.auto(mock.Mock(client="c.com", only=None, again=False))
+                self.assertIn("Google", str(e.exception))
+                auto.auto(mock.Mock(client="c.com", only=None, again=False))
+            self.assertEqual(asked, [["one.com", "two.com"], ["two.com"]])
+            con.close()
+
 
 class FakeStore:
     def __init__(self):

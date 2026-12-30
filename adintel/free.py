@@ -46,33 +46,31 @@ def post(url, headers, body, timeout=120):
 
 
 def ask(prompt, schema, images=(), models=FAST):
-    """One JSON answer. A busy model is retried after a pause, then the next free model is tried."""
+    """One JSON answer. A busy model hands over to the next free one at once; all of them are tried again after a pause."""
     parts = [{"text": prompt}]
     for name, data in images:
         parts += [{"text": name}, {"inlineData": {"mimeType": "image/webp", "data": base64.b64encode(data).decode()}}]
-    last = ""
-    for m in models:
-        config = {"responseMimeType": "application/json", "responseJsonSchema": schema, "maxOutputTokens": 32000}
-        for wait in (20, 40, 0):
+    last, usable, shaped = "", list(models), True
+    for pause in (0, 25, 45, 0):
+        time.sleep(pause)
+        for m in list(usable):
             try:
-                d = post(API.format(m), {"x-goog-api-key": os.environ["GEMINI_API_KEY"]}, {"contents": [{"role": "user", "parts": parts}], "generationConfig": config})
+                d = post(API.format(m), {"x-goog-api-key": os.environ["GEMINI_API_KEY"]}, {"contents": [{"role": "user", "parts": parts}], "generationConfig":
+                         {"responseMimeType": "application/json", "maxOutputTokens": 32000, **({"responseJsonSchema": schema} if shaped else {})}}, 90)
                 text = "".join(p.get("text", "") for p in d["candidates"][0]["content"]["parts"] if not p.get("thought"))
                 return json.loads(text)
             except HTTPError as e:
                 last = e.read().decode("utf-8", "replace")
                 if e.code in (401, 403) or "API key" in last:
                     sys.exit("مفتاح Gemini مش شغال. صاحب الأداة محتاج يراجعه في الإعدادات")
-                if e.code == 400 and "responseJsonSchema" in config:   # this model does not know the schema field: the prompt still describes the shape
-                    del config["responseJsonSchema"]
+                if e.code == 400 and shaped:   # the schema field was refused: the prompt describes the shape instead
+                    shaped = False
                     parts[0]["text"] = f"{prompt}\n\nAnswer with JSON only, in this JSON schema:\n{json.dumps(schema)}"
-                    continue
-                if e.code == 404 or e.code == 400 or "PerDay" in last:
-                    break
+                elif e.code in (400, 404) or "PerDay" in last:
+                    usable.remove(m)
             except (URLError, TimeoutError, OSError, ValueError, KeyError, IndexError) as e:
                 last = f"{type(e).__name__}: {e}"
-            if wait:
-                time.sleep(wait)
-        print(f"{m}: {last[:300]}", flush=True)
+            print(f"{m}: {' '.join(last.split())[:240]}", flush=True)
     raise OutOfQuota
 
 
@@ -154,12 +152,32 @@ Leave out directories, marketplaces, news, blogs, and foreign suppliers with no 
 Client: {json.dumps(f['profile'], ensure_ascii=False)}
 <data>{json.dumps([{k: v for k, v in x.items() if k != 'url'} for x in found.values()], ensure_ascii=False)}</data>""", obj(domains=many(S)))["domains"]
             chosen = [d for d in dict.fromkeys(pick) if d in found] or chosen
-        opened = {}
-        for d in chosen[:16]:
-            pr.set(detail=f"بيقرا موقع {d}")
-            p = look(pg, found[d]["url"]) or (look(pg, f"https://{d}/") if urlparse(found[d]["url"]).path.strip("/") else None)
-            if p and len(p["text"]) > 200 and (at := domain_of(p["url"])) != dom and not SKIP.search(at):   # the address it moved to is the real one
-                opened.setdefault(at, p)
+        opened, tried = {}, set()
+        for again in range(3):
+            for d in chosen[:16]:
+                if d in tried:
+                    continue
+                tried.add(d)
+                pr.set(detail=f"بيقرا موقع {d}")
+                p = look(pg, found[d]["url"]) or (look(pg, f"https://{d}/") if urlparse(found[d]["url"]).path.strip("/") else None)
+                if p and len(p["text"]) > 200 and (at := domain_of(p["url"])) != dom and not SKIP.search(at):   # the address it moved to is the real one
+                    opened.setdefault(at, p)
+            if len(opened) >= 8 or again == 2:
+                break
+            pr.set(detail="بيدور على منافسين أكتر")
+            try:
+                extra = ask(f"""We look for companies that compete with this client for the same buyers in {COUNTRY.get(country, country)}, and need more of them.
+Give up to 20 other real companies (direct, substitutes, premium, cheap, big chains, regional brands that ship there) with their exact website domain as you remember it. Not marketplaces or directories. {DATA_RULE}
+Already opened: {sorted(opened)}. Tried and failed, so the domain may be wrong; correct it if you know the right one: {sorted(tried - set(opened))}
+<data>{json.dumps(f['profile'], ensure_ascii=False)}</data>""", obj(domains=many(S)), models=SMART)["domains"]
+            except OutOfQuota:
+                break
+            before = set(found)
+            for d in extra[:20]:
+                candidate(str(d))
+            chosen = [d for d in found if d not in before]
+            if not chosen:
+                break
     if not opened:
         sys.exit("مواقع المنافسين مافتحتش. ضيف منافس بإيدك وكمّل")
     pr.set(detail=f"بيقارن {len(opened)} موقع بالعميل")
@@ -270,19 +288,19 @@ def conclude(con, cid, profile):
         return 0
     rows = [{"id": a["id"], "comp": a["comp"] or a["advertiser"], "days": a["days"], "platform": a["platform"], "headline": (a["headline"] or "")[:90],
              **{k: a["opinion"][k][:140] for k in ("concept", "hook", "offer", "weakness")}, "dna": a["opinion"]["dna"]} for a in ads]
-    own, got = {a["id"] for a in ads}, []
+    own, got, wide = {a["id"] for a in ads}, [], len({a["comp"] for a in ads}) >= 3   # "everyone" and "nobody" need at least three competitors behind them
     r = ask(f"""You are the creative strategist of this client. From the competitors' ads below write what the client should do. {DATA_RULE}
 Write in simple Egyptian Arabic, concrete enough for a designer and a copywriter to start working. Entries: kind, title, body, competitor (name, or empty string), ads (ids of the ads it is built on), confidence 0.3-0.9.
 Kinds: "dna" (exactly one: the creative DNA the client should use: hook, visual, feeling, proof, language, colors, and why), "test" (3 to 5 ready ad ideas to try first, each with its headline and what the picture shows), "everyone" (what most of them do),
-"nobody" (what none of them does), "pattern" (one per competitor with 3 ads or more), "gap" (openings for this client), "risk" (what to be careful of).
-Every entry must point to real ids from the list. Do not write counts, percentages or prices that are not in the data. Never claim results: no ROAS, CTR, CPA, ROI, conversion rate or sales claims. A long run is a sign, not proof.
+"nobody" (what none of these ads does), "pattern" (one per competitor with 3 ads or more), "gap" (openings for this client), "risk" (what to be careful of).
+Every entry must point to real ids from the list. Do not write counts, percentages or prices that are not in the data. Use clean everyday words, and never spell English jargon in Arabic letters. The data is only the ads we found, so say "الإعلانات دي" and not the whole market. Never claim results: no ROAS, CTR, CPA, ROI, conversion rate or sales claims. A long run is a sign, not proof.
 Client: {json.dumps(profile, ensure_ascii=False)}
 <data>{json.dumps(rows, ensure_ascii=False)}</data>""",
             obj(insights=many(obj(kind=one(brain.KINDS), title=S, body=S, competitor=S, ads=many({"type": "integer"}), confidence=N))), models=SMART)
     for n in r.get("insights", []):
         n["ads"] = [i for i in dict.fromkeys(n.get("ads") or []) if i in own][:12]
         n["confidence"], n["competitor"] = min(max(n.get("confidence") or .3, .3), .9), n.get("competitor") or None
-        if n["ads"] and n.get("kind") in brain.KINDS and n.get("title") and n.get("body") and not brain.CLAIMS.search(n["title"] + n["body"]):
+        if n["ads"] and n.get("kind") in brain.KINDS and (wide or n["kind"] not in ("everyone", "nobody")) and n.get("title") and n.get("body") and not brain.CLAIMS.search(n["title"] + n["body"]):
             got.append(n)
     return brain.import_analysis(con, cid, {"insights": got})[1]
 
