@@ -1,0 +1,16 @@
+.env*
+*.db
+media/
+node_modules/
+.venv/
+__pycache__/
+g_*.json
+g_*.png
+meta_ads.json
+probe_*.png
+data/
+backups/
+*.pdf
+# client work stays on this computer
+clients/*
+!clients/example.json

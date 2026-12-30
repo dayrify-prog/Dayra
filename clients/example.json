@@ -1,0 +1,40 @@
+{
+  "client": {
+    "name": "Example client",
+    "url": "https://client.example/",
+    "country": "SA",
+    "profile": {
+      "niche": "...",
+      "products": "...",
+      "prices": "...",
+      "offers": "...",
+      "audience": "...",
+      "location": "...",
+      "buying": "...",
+      "business_type": "...",
+      "notes": "..."
+    }
+  },
+  "search_phrases": [
+    "..."
+  ],
+  "competitors": [
+    {
+      "name": "Example competitor",
+      "domain": "competitor.example",
+      "type": "direct",
+      "meta_query": "...",
+      "parts": {
+        "similarity": 35,
+        "price": null,
+        "location": 18,
+        "audience": 12,
+        "advertising": 0
+      },
+      "reason": "...",
+      "evidence": [
+        "https://competitor.example/"
+      ]
+    }
+  ]
+}
