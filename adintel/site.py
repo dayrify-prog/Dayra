@@ -1,6 +1,9 @@
 """Read a public web page and note how it sells. Used for the client, for competitors and for landing pages."""
+import ipaddress
 import json
 import re
+import socket
+from functools import lru_cache
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 from urllib.robotparser import RobotFileParser
@@ -18,6 +21,15 @@ SCAN = """() => { const h = [...document.querySelectorAll('a[href]')].map(a => a
  headings: [...document.querySelectorAll('h1,h2,h3')].map(e => e.innerText.trim()).filter(Boolean).slice(0, 40),
  buttons: [...document.querySelectorAll('button,[role=button]')].map(e => e.innerText.trim()).filter(Boolean).slice(0, 60),
  ld: [...document.querySelectorAll('script[type="application/ld+json"]')].map(e => e.textContent).join(' ').slice(0, 20000) } }"""
+
+
+@lru_cache(4096)
+def public(host):
+    """False for a name that points inside this machine or its network, so a link can never be used to look there."""
+    try:
+        return all(ipaddress.ip_address(x[4][0].split("%")[0]).is_global for x in socket.getaddrinfo(host, None))
+    except (OSError, ValueError, UnicodeError):
+        return bool(re.search(r"\.[a-z][a-z0-9-]+$", host or ""))   # not resolved here (a proxy does it): only real domain names
 
 
 def allowed(url):
@@ -46,6 +58,8 @@ def signals(d):
 
 
 def read(pg, url):
+    if not public(urlparse(url).hostname or ""):
+        raise Blocked(f"{url} is not a public address")
     if not allowed(url):
         raise Blocked(f"robots.txt does not allow {url}")
     r = goto(pg, url, tries=2)
@@ -61,7 +75,7 @@ def read(pg, url):
 
 
 def block_trackers(pg):
-    pg.route("**/*", lambda route: route.abort() if TRACKERS.search(route.request.url) or route.request.resource_type in ("media", "font", "image") else route.continue_())
+    pg.route("**/*", lambda route: route.abort() if not public(urlparse(route.request.url).hostname or "") or TRACKERS.search(route.request.url) or route.request.resource_type in ("media", "font", "image") else route.continue_())
 
 
 def save(con, cid, asked, p):

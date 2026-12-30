@@ -1,5 +1,5 @@
 """The whole job from a website link: understand the client, find competitors, collect, analyze.
-The thinking is done by the Claude Code already installed on this computer, so there is no API key and no extra bill."""
+The thinking is done by the Claude Code already installed on this computer, or by a free Gemini key when GEMINI_API_KEY is set."""
 import json
 import os
 import shutil
@@ -9,7 +9,7 @@ import threading
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import db
+from . import db, free
 from .cli import DATA, ROOT, collect, domain_of, enrich, setup
 
 STEPS = ["discover", "collect", "analyze", "count"]
@@ -101,7 +101,10 @@ def auto(a):
     if "discover" in steps:
         pr.set(step="discover", detail="بيفتح موقع العميل")
         if not known or a.again:
-            ask_claude(prompt("A, steps 1 to 6 (leave out step 7)", dom), pr)
+            try:
+                free.discover(dom, pr) if free.available() else ask_claude(prompt("A, steps 1 to 6 (leave out step 7)", dom), pr)
+            except free.OutOfQuota:
+                sys.exit("حصة الـ AI المجانية خلصت النهارده. دوس كمّل بكرة")
             con, client, comps = setup(dom)
             if not any(c["reason"] for c in comps):
                 sys.exit("مالقيناش منافسين بدليل كفاية. جرب تاني أو ضيف منافس بإيدك")
@@ -113,7 +116,7 @@ def auto(a):
         AND o.dna IS NOT NULL)""", (cid,)).fetchone()[0]
     if left:
         pr.set(step="analyze", detail=f"قدامه {left} إعلان")
-        ask_claude(prompt("B", dom), pr)
+        free.analyze(dom, pr) if free.available() else ask_claude(prompt("B", dom), pr)
         if not con.execute("SELECT 1 FROM insights WHERE client_id=?", (cid,)).fetchone():
             sys.exit("التحليل ماتحفظش. دوس حلل الإعلانات تاني")
     if "count" in steps:

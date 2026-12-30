@@ -253,7 +253,7 @@ def add_pasted(con, d):
     return {"saved": len(pks)}
 
 
-def save_file(con, ad, data):
+def save_file(con, ad, data, root=None):
     if not con.execute("SELECT 1 FROM ads WHERE id=? AND added_by='person'", (ad,)).fetchone():
         raise ValueError("الإعلان مش موجود")
     ext, kind = next(((e, k) for sig, e, k in MAGIC if data.startswith(sig)), ("mp4", "video") if data[4:8] == b"ftyp" else (None, None))
@@ -264,7 +264,7 @@ def save_file(con, ad, data):
                 con.execute(f"DELETE FROM {table} WHERE {col}=?", (ad,))
             con.commit()
         raise ValueError("الملف لازم يكون PNG أو JPG أو WebP أو MP4")
-    media._store(con, DATA / "media", ad, data, ext, kind, None)
+    media._store(con, root or DATA / "media", ad, data, ext, kind, None)
     return {"ok": True}
 
 

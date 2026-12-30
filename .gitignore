@@ -14,3 +14,4 @@ backups/
 # client work stays on this computer
 clients/*
 !clients/example.json
+public/static/m/

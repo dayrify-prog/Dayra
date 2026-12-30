@@ -4,6 +4,7 @@
 إعلانات Meta وTikTok بتتضاف باللزق، لأن المنصتين مش بيسمحوا لبرنامج يسحبها.
 
 - التشغيل خطوة بخطوة: [docs/HOW_TO_USE.md](docs/HOW_TO_USE.md)
+- لينك عام مجاني يفتحه أي حد: [docs/PUBLISH.md](docs/PUBLISH.md)
 - الأوامر: [docs/COLLECTOR.md](docs/COLLECTOR.md)
 
-بيانات العملاء بتفضل على جهازك (`data/` و`clients/`) ومش بتترفع هنا.
+لما تشغّلها على جهازك، بيانات العملاء بتفضل عنده (`data/` و`clients/`) ومش بتترفع هنا.

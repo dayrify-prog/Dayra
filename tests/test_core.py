@@ -163,6 +163,90 @@ A Co\nSponsored\nhello\nworld\nA.SA\nTitle\nShop now\nInactive\nLibrary ID: 9876
         s = site.signals(d)
         self.assertEqual((s["whatsapp"], s["cart"], s["business_guess"], s["prices"]), (True, True, "ecommerce", ["150.14 ر.س", "⃁ 54.05", "1,200 ريال"]))
 
+class Public(unittest.TestCase):
+    """The public host: separate results behind their own links, limits, and AI answers that are checked before they are saved."""
+    def hub(self, tmp):
+        from adintel import host
+        with mock.patch.object(host.Hub, "work", lambda self: None):
+            return host.Hub(Path(tmp) / "r", Path(tmp) / "s", FakeStore())
+
+    def test_results_are_separate_and_survive_a_restart(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = self.hub(tmp)
+            a = h.answer({"id": 1, "path": "/api/start", "body": {"url": "one.com", "links": ["rival.com"]}})["data"]["token"]
+            b = h.answer({"id": 2, "path": "/api/start", "body": {"url": "two.com"}})["data"]["token"]
+            self.assertNotEqual(a, b)
+            r = h.answer({"id": 3, "path": "/api/manual", "token": a, "body": {"client": 9, "platform": "meta", "url": "https://x.com/ad"}})
+            self.assertIn("data", r)
+            h.flush()
+            import shutil
+            shutil.rmtree(h.root / a)   # the host restarted
+            d = h.answer({"id": 4, "path": "/api/client", "token": a})["data"]
+            self.assertEqual((d["client"]["url"], len(d["ads"]), d["competitors"][0]["domain"]), ("https://one.com/", 1, "rival.com"))
+            self.assertEqual(len(h.answer({"id": 5, "path": "/api/client", "token": b})["data"]["ads"]), 0)
+
+    def test_bad_calls_are_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            h = self.hub(tmp)
+            for q in ({"path": "/api/client", "token": "../../etc/passwd"}, {"path": "/api/client", "token": "a" * 20}, {"path": "/api/start", "body": {"url": "http://169.254.169.254/"}},
+                      {"path": "/api/start", "body": {"url": "localhost"}}, {"path": "/etc", "token": None}, {"path": "/api/start", "body": []}):
+                self.assertIn("error", h.answer({"id": 1, **q}), q)
+
+    def test_daily_limit_and_one_job_per_result(self):
+        from adintel import host
+        with tempfile.TemporaryDirectory() as tmp:
+            h = self.hub(tmp)
+            t = [h.start({"url": f"c{i}.com"})["token"] for i in range(4)]
+            h.add(t[0], "auto")
+            with self.assertRaises(ValueError):
+                h.add(t[0], "auto")
+            self.assertTrue(h.data(t[0])["progress"]["waiting"])
+            with mock.patch.object(host, "JOBS_A_DAY", 2):
+                h.add(t[1], "auto")
+                with self.assertRaises(ValueError):
+                    h.add(t[2], "auto")
+
+    def test_private_addresses_are_never_read(self):
+        from adintel import site
+        for h in ("127.0.0.1", "169.254.169.254", "10.0.0.5", "localhost", "metadata", ""):
+            self.assertFalse(site.public(h), h)
+        self.assertTrue(site.public("8.8.8.8"))
+
+    def test_free_ai_answers_are_checked(self):
+        from adintel import brain, free
+        with tempfile.TemporaryDirectory() as tmp:
+            con = db.connect(Path(tmp) / "a.db")
+            cid = db.upsert_client(con, {"name": "c", "url": "https://c.com/", "country": "SA"})
+            run = db.new_run(con, cid, "collect")
+            pks = [db.save_ad(con, Ad("google", f"CR{i}", "https://x.com", copy="خصم 20% على الكل" if i < 2 else "نص"), run, cid) for i in range(3)]
+            groups = sorted(free.todo(con, cid), key=len, reverse=True)
+            self.assertEqual([len(g) for g in groups], [2, 1])   # same words, one entry
+            o = {**dict.fromkeys(brain.OPINION, "x"), "destination": "website", "relevant": True, "confidence": 2, "offer": "خصم 70%", "copy": "كلام متألف", "headline": "", "cta": "",
+                 "dna": {"hook": "offer", "visual": "missing", "feeling": "saving", "proof": "none", "language": "ar", "text": "low", "colors": []}}
+            good, bad = {**o, "ad": groups[0][0]["id"]}, {**o, "ad": groups[1][0]["id"], "why": "ROAS عالي"}
+            with mock.patch.object(free, "ask", return_value={"ads": [good, bad, {**o, "ad": 999}]}):
+                free.judge(con, cid, {}, groups, {})
+            rows = con.execute("SELECT * FROM opinions").fetchall()
+            self.assertEqual({r["ad"] for r in rows}, {a["id"] for a in groups[0]})
+            self.assertTrue(all(r["offer"] == "مش واضح" and r["confidence"] <= .9 for r in rows))
+            self.assertFalse(con.execute("SELECT 1 FROM ads WHERE copy='كلام متألف'").fetchone())
+            ins = [{"kind": "dna", "title": "t", "body": "b", "competitor": "", "ads": [pks[0], 999], "confidence": .5}, {"kind": "gap", "title": "t", "body": "b", "competitor": "", "ads": [999], "confidence": .5}]
+            with mock.patch.object(free, "ask", return_value={"insights": ins}):
+                n = free.conclude(con, cid, {})
+            self.assertEqual(n, 1)   # an insight without real ads is dropped
+            con.close()
+
+
+class FakeStore:
+    def __init__(self):
+        self.d = {}
+
+    def save(self, t, data):
+        self.d[t] = data
+
+    def load(self, t):
+        return self.d.get(t)
+
 
 if __name__ == "__main__":
     unittest.main()
