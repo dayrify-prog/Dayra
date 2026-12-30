@@ -3,7 +3,7 @@ import unittest
 from unittest import mock
 from pathlib import Path
 
-from adintel import auto, brain, db, media, paste, server, site
+from adintel import auto, brain, db, media, online, paste, server, site
 from adintel.adapters.google import landing_from
 from adintel.adapters import ADAPTERS
 from adintel.schema import Ad
@@ -148,6 +148,15 @@ A Co\nSponsored\nhello\nworld\nA.SA\nTitle\nShop now\nInactive\nLibrary ID: 9876
         with mock.patch.object(auto.shutil, "which", return_value=None), self.assertRaises(SystemExit) as e:
             auto.ask_claude("x", None)
         self.assertIn("Claude Code", str(e.exception))
+
+    def test_online_requests_are_checked(self):
+        ok = online.check({"id": "a", "data": {"kind": "new", "url": "https://www.Shop.sa/x", "country": "XX", "links": ["a.com"], "evil": 1}})
+        self.assertEqual((ok["domain"], ok["slug"], ok["country"], ok["links"], "evil" in ok), ("shop.sa", "shop-sa", "SA", ["a.com"], False))
+        links = online.check({"id": "b", "data": {"kind": "links", "url": "shop.sa", "links": ["https://www.tiktok.com/@a/video/12", "https://evil.com/$(x)"]}})
+        self.assertEqual(links["links"], ["https://www.tiktok.com/@a/video/12"])
+        for bad in ({"kind": "shell", "url": "a.com"}, {"kind": "new", "url": "localhost"}, {"kind": "new", "url": "a.com; rm x"}, {"kind": "new", "url": "http://127.0.0.1/"}):
+            with self.assertRaises(ValueError, msg=str(bad)):
+                online.check({"id": "c", "data": bad})
 
     def test_page_signals(self):
         d = {"hrefs": ["https://wa.me/966", "tel:1", "https://x.sa/cart"], "text": "السعر 150.14 ر.س\n052\n⃁ 54.05 /m²\n1,200 ريال", "buttons": [], "forms": 0}

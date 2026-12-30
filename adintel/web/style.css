@@ -186,3 +186,6 @@ meter::-moz-meter-bar { background: var(--brand); }
 @media (max-width: 700px) { .bulk { grid-template-columns: 1fr; } }
 .addform .btn { white-space: nowrap; }
 @media print { @page { margin: 14mm; } .scroll { overflow: visible; } .dnat th, .dnat td, .dnat td:last-child { min-width: 0; padding-inline: 5px; font-size: 12px; } .dnat meter { width: 100%; } }
+.jobs { list-style: none; margin: 0 0 8px; padding: 0; }
+.jobs li { display: flex; flex-wrap: wrap; gap: 4px 20px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--rule); color: var(--ink); }
+.start .work { margin: 40px 0 0; }

@@ -8,11 +8,13 @@ python -m adintel tasks X                        ads that still need an opinion,
 python -m adintel import-analysis X FILE.json    save readings, opinions and insights
 python -m adintel add X --url ... --image ...    add an ad by hand
 python -m adintel report X --out FILE.pdf        the Arabic report
-python -m adintel show X | backup"""
+python -m adintel show X | backup
+python -m adintel online-...                     the shared online page: see .claude/skills/online-worker/SKILL.md"""
 import argparse
 import hashlib
 import html
 import json
+import os
 import sys
 import time
 import zipfile
@@ -24,7 +26,7 @@ from . import brain, db, media
 from .schema import Ad, Blocked
 
 ROOT = Path(__file__).resolve().parent.parent
-DATA = ROOT / "data"
+DATA = Path(os.environ.get("ADINTEL_DATA") or ROOT / "data").resolve()
 MAX_ADS = 100
 
 
@@ -320,6 +322,15 @@ def main():
     cmd("report", report, "client").add_argument("--out", default="report.pdf")
     cmd("show", show, "client")
     cmd("backup", backup)
+    from . import online
+    cmd("online-queue", online.queue, "file")
+    cmd("online-apply", online.apply, "file", "id").add_argument("--pictures", nargs="*", default=[])
+    cmd("online-approve", online.approve, "client")
+    cmd("online-overrides", online.overrides, "file")
+    cmd("online-pack", online.pack, "client", "out")
+    cmd("online-site", online.site, "out")
+    s.add_parser("online-restore").add_argument("files", nargs="+")
+    s.choices["online-restore"].set_defaults(fn=online.restore)
     w = cmd("serve", serve)
     w.add_argument("--port", type=int, default=8765)
     w.add_argument("--every-days", type=int, default=0, help="collect again when the last collection is this old, while the app is open")

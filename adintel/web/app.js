@@ -20,9 +20,12 @@ const DNA = {
   text: ["كمية الكلام", { low: "قليل", medium: "متوسط", high: "كتير" }] };
 const KIND = { dna: "الـ DNA المقترح لعميلك", test: "إعلانات جرّبها الأول", nobody: "محدش بيعملها", everyone: "كله بيعملها", pattern: "نمط كل منافس", gap: "فرص في السوق", risk: "خد بالك" };
 const TABS = [["competitors", "المنافسين"], ["ads", "الإعلانات"], ["insights", "التحليل"], ["changes", "التغييرات"], ["report", "التقرير"]];
+// the shared online page brings its own data source; without it, the local server answers
+const B = window.BACKEND, src = (p) => B ? `data-p="${esc(p)}" src="${B.src(p)}"` : `src="/media/${esc(p)}"`;
 let D = null, poll = null, F = {}, picked = new Set();
 
 async function api(path, body) {
+  if (B) return B.api(path, body);
   const r = await fetch(path, body && { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const j = await r.json();
   if (!r.ok) throw new Error(j.error || "حصلت مشكلة");
@@ -37,21 +40,23 @@ const tabs = (id, on) => { $("#tabs").innerHTML = id ? TABS.map(([k, t]) => `<a 
 async function home() {
   tabs();
   const all = await api("/api/clients"), known = all.filter((c) => !c.archived), old = all.filter((c) => c.archived);
-  const row = (c) => `<li><a href="#/${c.id}/ads"><span>${esc(c.name)} <span class="soft ltr">${esc(host(c.url))}</span></span><span>${c.ads} إعلان</span></a><button class="btn line sm" data-c="${c.id}" data-a="${c.archived ? 0 : 1}">${c.archived ? "رجّعه" : "أرشفه"}</button></li>`;
+  const row = (c) => `<li><a href="#/${c.id}/ads"><span>${esc(c.name)} <span class="soft ltr">${esc(host(c.url))}</span></span><span>${c.ads} إعلان</span></a>${B ? "" : `<button class="btn line sm" data-c="${c.id}" data-a="${c.archived ? 0 : 1}">${c.archived ? "رجّعه" : "أرشفه"}</button>`}</li>`;
   app.innerHTML = `<section class="start"><h1>شوف منافسين عميلك بيعلنوا إزاي</h1>
     <form><label for="url">لينك موقع العميل</label>
       <div class="field"><input id="url" inputmode="url" autocomplete="url" placeholder="example.com" required><button class="btn">ابدأ</button></div>
       <p class="error" role="alert" hidden></p>
       <label class="inline">البلد <select id="country" class="pick">${Object.entries(COUNTRY).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></label>
       <details><summary>عندك لينكات منافسين؟ (اختياري)</summary><div class="links">${[1, 2, 3].map((n) => `<input class="text ltrin" inputmode="url" aria-label="لينك منافس ${n}" placeholder="competitor${n}.com">`).join("")}</div></details>
-    </form>
+    </form><div id="queue"></div>
     ${known.length ? `<ul class="known">${known.map(row).join("")}</ul>` : ""}${old.length ? `<details><summary>الأرشيف (${old.length})</summary><ul class="known">${old.map(row).join("")}</ul></details>` : ""}</section>`;
+  queue();
   $$("[data-c]").forEach((b) => b.onclick = attempt(async () => { await api("/api/client", { client: +b.dataset.c, archived: b.dataset.a === "1" }); home(); }));
   $("form").onsubmit = async (e) => {
     e.preventDefault();
     const err = $(".error"); err.hidden = true;
     try {
       const r = await api("/api/start", { url: $("#url").value, country: $("#country").value, links: $$(".links input").map((i) => i.value) });
+      if (B) { $("form").reset(); return queue(); }
       await load(r.id);
       if (!D.client.profile && !D.running) await api("/api/auto", { client: r.id });
       location.hash = `#/${r.id}/competitors`;
@@ -59,12 +64,21 @@ async function home() {
   };
 }
 
+const JOB = { new: "عميل جديد", refresh: "تحديث كامل", analyze: "تحليل", competitor: "منافس جديد", paste: "إعلانات Meta ملزوقة", links: "فيديوهات TikTok", files: "صور إعلانات" };
+function queue() {
+  const el = $("#queue"), list = B ? B.queue() : [];
+  if (!el) return;
+  el.innerHTML = list.length ? `<section class="work"><h2>الطلبات</h2><ul class="jobs">${list.map((r) => `<li><b class="ltr">${esc(r.host)}</b><span>${JOB[r.kind] || ""}</span><span class="${r.status === "failed" ? "error" : "soft"}">${r.status === "waiting" ? "في الدور" : r.status === "working" ? esc(r.detail || STEP[r.step] || "شغال") : `وقف: ${esc(r.error)}`}</span>${r.status === "failed" ? `<span><button class="btn sm" data-r1="${esc(r.id)}">جرب تاني</button> <button class="btn line sm" data-r0="${esc(r.id)}">شيله</button></span>` : ""}</li>`).join("")}</ul><p class="soft">تقدر تقفل الصفحة وترجع بعدين. العميل بيظهر تحت لما يخلص.</p></section>` : "";
+  $$("[data-r1]", el).forEach((b) => b.onclick = attempt(() => B.retry(b.dataset.r1)));
+  $$("[data-r0]", el).forEach((b) => b.onclick = attempt(() => B.dismiss(b.dataset.r0)));
+}
+
 /* ---------- progress of the one-button job ---------- */
 function progressBox() {
   const p = D.progress, live = D.running && p && !p.finished;
   if (!live && !D.failure) return "";
   const at = p?.steps.indexOf(p.step) ?? -1;
-  return `<section class="work ${D.failure ? "bad" : ""}" role="${D.failure ? "alert" : "status"}"><h2>${D.failure ? "الشغل وقف قبل ما يخلص" : "الأداة شغالة، سيبها مفتوحة"}</h2>
+  return `<section class="work ${D.failure ? "bad" : ""}" role="${D.failure ? "alert" : "status"}"><h2>${D.failure ? "الشغل وقف قبل ما يخلص" : B ? (p.waiting ? "الطلب في الدور" : "الأداة شغالة، وتقدر تقفل الصفحة") : "الأداة شغالة، سيبها مفتوحة"}</h2>
     ${p && at >= 0 ? `<ol>${p.steps.map((x, i) => `<li class="${i < at ? "done" : i === at ? "now" : ""}">${STEP[x]}${i < at ? "، تم" : i === at && live ? `<span class="soft">${esc(p.detail)}</span>` : ""}</li>`).join("")}</ol>` : ""}
     ${D.failure ? `<p class="why">${esc(D.failure)}</p><button class="btn" id="again">كمّل من مكان ما وقف</button>` : ""}</section>`;
 }
@@ -146,7 +160,7 @@ function life(a, t0, t1) {
 
 function card(a, t0, t1) {
   const p = pictures(a)[0], o = a.opinion;
-  return `<article class="ad"><button class="pic" data-ad="${a.id}" aria-label="افتح إعلان ${esc(a.comp || a.advertiser)}">${p ? `<img loading="lazy" src="/media/${esc(p.path)}" alt="">` : "الصورة مش متاحة"}${yt(a) || tt(a) || mp4(a) ? '<span class="play">شغّل الفيديو</span>' : ""}</button>
+  return `<article class="ad"><button class="pic" data-ad="${a.id}" aria-label="افتح إعلان ${esc(a.comp || a.advertiser)}">${p ? `<img loading="lazy" ${src(p.path)} alt="">` : "الصورة مش متاحة"}${yt(a) || tt(a) || mp4(a) ? '<span class="play">شغّل الفيديو</span>' : ""}</button>
     <h2>${esc(clean(a.headline) || a.comp || a.advertiser || "معلن غير محدد")}</h2>
     <p class="meta">${esc(a.comp || a.advertiser)}، ${esc(PLATFORM[a.platform] || a.platform)}، ${FORMAT[a.format] || "نوع غير محدد"}</p>
     ${a.copy ? `<p class="copy">${esc(clean(a.copy))}</p>` : `<p class="copy soft">${p ? "النص جوه الصورة" : "النص مش متاح"}</p>`}
@@ -166,7 +180,7 @@ function gallery() {
   if (F.field == null) F.field = outside ? "in" : "";
   F.sort ||= D.ads.some((a) => a.opinion) ? "signal" : "days";
   app.innerHTML = `<div class="head"><div><h1>إعلانات منافسين ${esc(D.client.name)}</h1><p class="soft">الأرقام من المصدر نفسه. طول المدة أو قوة الإشارة مش دليل على مبيعات.</p></div>
-      <div class="acts"><a class="btn line" href="/api/export.csv?id=${id}">نزّل Excel</a><a class="btn" href="#/${id}/add">ضيف إعلان</a></div></div>
+      <div class="acts">${B ? `<button class="btn line" id="csv">نزّل Excel</button>` : `<a class="btn line" href="/api/export.csv?id=${id}">نزّل Excel</a>`}<a class="btn" href="#/${id}/add">ضيف إعلان</a></div></div>
     <div class="filters">
       <label>المنافس${opts("comp", "الكل", uniq((a) => a.comp).map((x) => [x, x]))}</label>
       <label>المنصة${opts("platform", "الكل", uniq((a) => a.platform).map((x) => [x, PLATFORM[x] || x]))}</label>
@@ -178,8 +192,16 @@ function gallery() {
       <label>المجال${opts("field", "الكل", [["in", "في مجال العميل"], ["out", "برا المجال"]])}</label>
       <label>الترتيب<select data-f="sort">${Object.entries(SORT).map(([k, v]) => `<option value="${k}" ${F.sort === k ? "selected" : ""}>${v[0]}</option>`).join("")}</select></label>
       <p class="count" aria-live="polite"></p></div><div class="ads"></div><div class="tray" hidden></div>`;
+  if (B) $("#csv").onclick = attempt(() => B.save("ads.csv", sheet()));
   $$("[data-f]").forEach((s) => s.onchange = () => { F[s.dataset.f] = s.value; draw(); });
   draw();
+}
+
+// a leading quote stops Excel from running text that looks like a formula
+function sheet() {
+  const cols = ["comp", "platform", "format", "headline", "copy", "cta", "landing_url", "source_url", "first_shown", "last_shown", "days", "shown_days", "variations", "repeats"], ai = ["concept", "hook", "angle", "offer", "audience", "why", "weakness", "beat"];
+  const cell = (v) => { const t = String(v ?? ""); return `"${(/^[=+\-@\t\r]/.test(t) ? "'" + t : t).replaceAll('"', '""')}"`; };
+  return "\ufeff" + [[...cols, "signal", ...ai.map((k) => "ai_" + k)], ...D.ads.map((a) => [...cols.map((k) => a[k]), a.signal?.score, ...ai.map((k) => a.opinion?.[k])])].map((l) => l.map(cell).join(",")).join("\r\n");
 }
 
 function draw() {
@@ -228,8 +250,8 @@ function open(list) {
   const one = list.length === 1;
   box.innerHTML = `<div class="big"><div class="bar"><h2>${one ? esc(list[0].comp || list[0].advertiser || "إعلان") : "مقارنة"}</h2><button class="btn line sm" data-close autofocus>اقفل</button></div><div class="${one ? "" : "side"}">${list.map((a) => {
     const v = yt(a), f = mp4(a);
-    return `<div>${one ? "" : `<h3>${esc(a.comp || a.advertiser)}</h3>`}${f ? `<video controls src="/media/${esc(f.path)}"></video>` : v && one ? `<iframe src="https://www.youtube-nocookie.com/embed/${v}" allow="fullscreen; encrypted-media" referrerpolicy="strict-origin-when-cross-origin" title="فيديو الإعلان"></iframe>` : tt(a) && one ? `<iframe class="tall" src="https://www.tiktok.com/player/v1/${tt(a)}?description=1" allow="fullscreen; encrypted-media" title="فيديو TikTok"></iframe>` : ""}${v ? `<p>${link(a.video_url, "افتح الفيديو على YouTube")}</p>` : ""}
-      ${pictures(a).slice(0, one ? 9 : 1).map((m) => `<img src="/media/${esc(m.path)}" alt="">`).join("")}${a.headline ? `<p><b>${esc(clean(a.headline))}</b></p>` : ""}${a.copy ? `<p class="copy">${esc(clean(a.copy))}</p>` : ""}
+    return `<div>${one ? "" : `<h3>${esc(a.comp || a.advertiser)}</h3>`}${f ? `<video controls src="/media/${esc(f.path)}"></video>` : v && one && !B ? `<iframe src="https://www.youtube-nocookie.com/embed/${v}" allow="fullscreen; encrypted-media" referrerpolicy="strict-origin-when-cross-origin" title="فيديو الإعلان"></iframe>` : tt(a) && one && !B ? `<iframe class="tall" src="https://www.tiktok.com/player/v1/${tt(a)}?description=1" allow="fullscreen; encrypted-media" title="فيديو TikTok"></iframe>` : ""}${v ? `<p>${link(a.video_url, "افتح الفيديو على YouTube")}</p>` : ""}${B && tt(a) ? `<p>${link(a.video_url, "افتح الفيديو على TikTok")}</p>` : ""}
+      ${pictures(a).slice(0, one ? 9 : 1).map((m) => `<img ${src(m.path)} alt="">`).join("")}${a.headline ? `<p><b>${esc(clean(a.headline))}</b></p>` : ""}${a.copy ? `<p class="copy">${esc(clean(a.copy))}</p>` : ""}
       ${a.text_from === "image" ? '<p class="missing">النص مقروء من الصورة.</p>' : ""}<p>${a.days ? `${a.days} يوم من أول لآخر ظهور` : "المدة مش معروفة"}</p>${facts(a)}<div class="go">${link(a.source_url, "الإعلان الأصلي")}${link(a.landing_url, "صفحة الهبوط")}</div>${opinion(a)}</div>`; }).join("")}</div></div>`;
   $("[data-close]", box).onclick = () => box.close();
   box.showModal();
@@ -252,10 +274,18 @@ function bulk(id, live) {
   };
   const done = async (n) => { await load(id); zone.value = ""; got.innerHTML = `<div class="notice"><p>اتضاف ${n} إعلان. ضيف كمان، أو خلي الأداة تقراهم وتحللهم.</p><button class="btn sm" id="go">حلل الإعلانات الجديدة</button></div>`; $("#go").onclick = attempt(async () => { await api("/api/auto", { client: id, only: "analyze" }); location.hash = `#/${id}/insights`; }); };
   const safe = (fn) => async (x) => { err.hidden = true; try { await fn(x); } catch (e) { err.textContent = e.message; err.hidden = false; } };
-  const files = safe(async (list) => { let n = 0; for (const f of list) { const r = await api("/api/manual", { ...base(), file: await sha(f) }); await upload(r.id, f); n++; } await done(n); });
+  const comp = () => live.find((x) => x.id === +$("#bc").value)?.domain || null;
+  const files = safe(async (list) => { if (B) { await B.pictures(D.domain, comp(), $("#bp").value, list); return done(list.length); } let n = 0; for (const f of list) { const r = await api("/api/manual", { ...base(), file: await sha(f) }); await upload(r.id, f); n++; } await done(n); });
   const text = safe(async (t) => {
     const videos = [...new Set(t.match(/https:\/\/(?:www\.)?tiktok\.com\/@[\w.]+\/video\/\d+/g) || [])];
+    if (videos.length && B) { await B.links(D.domain, comp(), videos); return done(videos.length); }
     if (videos.length) { for (const url of videos) await api("/api/manual", { ...base(), platform: "tiktok", format: "video", url }); return done(videos.length); }
+    if (B) {   // the worker splits the text; here only count the library numbers
+      const n = new Set([...t.matchAll(/^[^\n\d٠-٩]{3,40}[:：]\s*([\d٠-٩]{12,20})\s*$/gm)].map((m) => m[1])).size;
+      if (!n) throw new Error("مالقيناش إعلانات في النص. انسخ صفحة مكتبة إعلانات Meta كلها، لازم يكون فيها رقم المكتبة لكل إعلان");
+      if (!comp()) throw new Error("اختار المنافس الأول، وبعدها الزق تاني");
+      await B.paste(D.domain, comp(), t); return done(n);
+    }
     const { ads } = await api("/api/paste", { client: id, text: t, preview: true });
     got.innerHTML = `<h2>لقينا ${ads.length} إعلان. شيل علامة اللي مش بتاع المنافس</h2><ul class="found">${ads.map((a) => `<li><label><input type="checkbox" value="${esc(a.ad_id)}" checked><span><b>${esc(a.advertiser || "معلن غير محدد")}</b>${a.first_shown ? `، من ${day(a.first_shown)}` : ""}<br>${esc((a.copy || a.headline || "من غير نص").slice(0, 140))}</span></label></li>`).join("")}</ul><button class="btn" id="keep">ضيفهم</button>`;
     $("#keep").onclick = safe(async () => { const r = await api("/api/paste", { client: id, competitor: $("#bc").value, text: t, keep: $$(".found input:checked").map((i) => i.value) }); await done(r.saved); });
@@ -274,7 +304,7 @@ function addAd() {
       <label>المنصة<select id="bp" class="pick">${Object.entries(PLATFORM).map(([k, v]) => `<option value="${k}">${v}</option>`).join("").replace('value="meta"', 'value="meta" selected')}</select></label><p class="look" id="bl"></p>
       <textarea id="zone" class="text" rows="6" aria-label="الزق هنا" placeholder="الزق هنا (Ctrl+V): صور الإعلانات، أو نص صفحة مكتبة Meta كله، أو لينكات فيديوهات TikTok كل واحد في سطر"></textarea>
       <label class="btn line pickf">اختار صور من الجهاز<input type="file" id="many" multiple accept="image/png,image/jpeg,image/webp,video/mp4"></label><p class="error" role="alert" hidden></p><div id="got"></div></div>
-    <details class="onebyone"><summary>أو ضيف إعلان واحد بكل تفاصيله</summary><form class="manual">
+    <details class="onebyone" ${B ? "hidden" : ""}><summary>أو ضيف إعلان واحد بكل تفاصيله</summary><form class="manual">
       <label>المنافس<select name="competitor" class="pick"><option value="">مش محدد</option>${live.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select></label>
       <label>المنصة<select name="platform" class="pick">${Object.entries(PLATFORM).map(([k, v]) => `<option value="${k}" ${k === "meta" ? "selected" : ""}>${v}</option>`).join("")}</select></label>
       <p class="wide look" id="look"></p>
@@ -307,7 +337,7 @@ function addAd() {
 }
 
 /* ---------- analysis, changes, report ---------- */
-const thumbs = (ids) => `<div class="thumbs">${ids.map(byId).filter(Boolean).map((a) => { const p = pictures(a)[0]; return `<button data-ad="${a.id}" title="${esc(clean(a.headline) || a.comp)}">${p ? `<img loading="lazy" src="/media/${esc(p.path)}" alt="${esc(clean(a.headline) || a.comp)}">` : esc(a.comp)}</button>`; }).join("")}</div>`;
+const thumbs = (ids) => `<div class="thumbs">${ids.map(byId).filter(Boolean).map((a) => { const p = pictures(a)[0]; return `<button data-ad="${a.id}" title="${esc(clean(a.headline) || a.comp)}">${p ? `<img loading="lazy" ${src(p.path)} alt="${esc(clean(a.headline) || a.comp)}">` : esc(a.comp)}</button>`; }).join("")}</div>`;
 const sure = (n) => `<p class="soft">رأي AI، ثقة ${Math.round(n.confidence * 100)}%، مبني على ${n.ads.length} إعلان</p>`;
 
 function mix() {
@@ -355,7 +385,7 @@ function changes() {
 function report() {
   const live = D.competitors.filter((c) => c.status !== "removed"), top = D.ads.filter((a) => a.opinion?.relevant && a.signal).sort((x, y) => y.signal.score - x.signal.score);
   const best = top.filter((a, i) => top.findIndex((b) => b.comp === a.comp && b.opinion.concept === a.opinion.concept) === i).slice(0, 8);
-  app.innerHTML = `<div class="report"><div class="head"><div><h1>تقرير إعلانات منافسين ${esc(D.client.name)}</h1><p class="soft">${day(D.today)}. ${D.ads.length} إعلان من ${new Set(D.ads.map((a) => a.comp)).size} منافس، ${COUNTRY[D.client.country]}.</p></div><button class="btn noprint">احفظه PDF</button></div>
+  app.innerHTML = `<div class="report"><div class="head"><div><h1>تقرير إعلانات منافسين ${esc(D.client.name)}</h1><p class="soft">${day(D.today)}. ${D.ads.length} إعلان من ${new Set(D.ads.map((a) => a.comp)).size} منافس، ${COUNTRY[D.client.country]}.</p></div>${B ? "" : `<button class="btn noprint">احفظه PDF</button>`}</div>
     ${D.insights.length ? "" : ask()}
     <section class="ins"><h2>المنافسين</h2><div class="scroll"><table><thead><tr><th>المنافس</th><th>النوع</th><th>الدرجة (تقدير)</th><th>الإعلانات</th><th>السبب</th></tr></thead><tbody>${live.map((c) => `<tr><td><b>${esc(c.name)}</b><br><span class="ltr soft">${esc(c.domain)}</span></td><td>${TYPE[c.type] || ""}</td><td>${c.score ?? "مش محسوبة"}</td><td>${c.ads}</td><td class="reason">${esc(c.reason)}</td></tr>`).join("")}</tbody></table></div></section>
     ${dnaTable()}${insightList()}${mix()}
@@ -363,7 +393,7 @@ function report() {
     <p class="soft">المصادر: ${[...new Set(D.ads.map((a) => a.added_by === "person" ? `${PLATFORM[a.platform]} (إضافة يدوية)` : "Google Ads Transparency Center"))].join("، ")}. الأرقام غير المنشورة مش موجودة في التقرير، ومفيش أرقام مبيعات أو أرباح.</p></div>`;
   if (best.length) cards($(".ads"), best);
   $$("img", app).forEach((i) => { i.loading = "eager"; });
-  $(".noprint").onclick = () => print();
+  if ($(".noprint")) $(".noprint").onclick = () => print();
   bindAsk();
   wire(app);
 }
@@ -389,4 +419,5 @@ async function route() {
   } catch (e) { app.innerHTML = `<p class="empty error">${esc(e.message)}</p>`; }
 }
 addEventListener("hashchange", route);
+if (B) B.onchange(() => { if (!location.hash.split("/")[1]) { if ($("#queue") && !$("#url").value && document.activeElement !== $("#url")) home(); else queue(); } });
 route();
