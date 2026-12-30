@@ -104,6 +104,7 @@
     },
     src: (p) => pics.has(p) ? pics.get(p) : blank,
     queue: () => requests.filter((r) => LIVE.includes(r.status) || r.status === "failed").slice(0, 12).map((r) => ({ ...r, host: domain(r.url) || "" })),
+    automatic: () => !!config.trigger,
     onchange: (f) => listeners.add(f),
     retry: async (id) => { const r = requests.find((x) => x.id === id); await (await ready).doc(`requests/${id}`).update({ status: "waiting", error: "", step: "", detail: "", at: new Date().toISOString() }); if (r) wake(); },
     dismiss: async (id) => (await ready).doc(`requests/${id}`).update({ status: "closed" }),

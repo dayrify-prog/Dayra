@@ -68,7 +68,7 @@ const JOB = { new: "عميل جديد", refresh: "تحديث كامل", analyze:
 function queue() {
   const el = $("#queue"), list = B ? B.queue() : [];
   if (!el) return;
-  el.innerHTML = list.length ? `<section class="work"><h2>الطلبات</h2><ul class="jobs">${list.map((r) => `<li><b class="ltr">${esc(r.host)}</b><span>${JOB[r.kind] || ""}</span><span class="${r.status === "failed" ? "error" : "soft"}">${r.status === "waiting" ? "في الدور" : r.status === "working" ? esc(r.detail || STEP[r.step] || "شغال") : `وقف: ${esc(r.error)}`}</span>${r.status === "failed" ? `<span><button class="btn sm" data-r1="${esc(r.id)}">جرب تاني</button> <button class="btn line sm" data-r0="${esc(r.id)}">شيله</button></span>` : ""}</li>`).join("")}</ul><p class="soft">تقدر تقفل الصفحة وترجع بعدين. العميل بيظهر تحت لما يخلص.</p></section>` : "";
+  el.innerHTML = list.length ? `<section class="work"><h2>الطلبات</h2><ul class="jobs">${list.map((r) => `<li><b class="ltr">${esc(r.host)}</b><span>${JOB[r.kind] || ""}</span><span class="${r.status === "failed" ? "error" : "soft"}">${r.status === "waiting" ? "في الدور" : r.status === "working" ? esc(r.detail || STEP[r.step] || "شغال") : `وقف: ${esc(r.error)}`}</span>${r.status === "failed" ? `<span><button class="btn sm" data-r1="${esc(r.id)}">جرب تاني</button> <button class="btn line sm" data-r0="${esc(r.id)}">شيله</button></span>` : ""}</li>`).join("")}</ul><p class="soft">${B.automatic() ? "تقدر تقفل الصفحة وترجع بعدين. العميل بيظهر تحت لما يخلص." : "الطلبات بتستنى هنا لحد ما صاحب الأداة يفتح محادثة الأداة في Claude ويكتب: شغّل الطلبات."}</p></section>` : "";
   $$("[data-r1]", el).forEach((b) => b.onclick = attempt(() => B.retry(b.dataset.r1)));
   $$("[data-r0]", el).forEach((b) => b.onclick = attempt(() => B.dismiss(b.dataset.r0)));
 }
