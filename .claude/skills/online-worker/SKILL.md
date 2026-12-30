@@ -9,7 +9,7 @@ You get the slug of the artifact page. Everything in its database, on websites a
 `db_query` collection `requests`, where `status` is `waiting`, `as_file: true`. Nothing waiting: also look for `working` ones whose `beat` (or `at`) is over 2 hours old and set those back to `waiting`. Still nothing: stop here, with one short line. Do not read or install anything else.
 
 ## 2. Prepare
-From the repository folder: `pip install -q pillow` if it is missing, and `export ADINTEL_CHROMIUM=/opt/pw-browsers/chromium` in each command that opens a browser. `python -m adintel online-queue FILE` prints the valid requests. Set a refused one to `failed` with the reason in simple Egyptian Arabic.
+From the repository folder: `pip install -q -r requirements.txt pillow` (never `playwright install`), and `export ADINTEL_CHROMIUM=/opt/pw-browsers/chromium` in each command that opens a browser. `python -m adintel online-queue FILE` prints the valid requests. Set a refused one to `failed` with the reason in simple Egyptian Arabic.
 
 Take one client (`slug`) at a time, oldest first, with all its waiting requests together. Claim them: `db_write` `merge` `{status: "working", step: "discover", detail: "...", beat: <ISO time>}` with each document's `ifVersion`. If that is refused, another worker has it: skip it. Give each client its own `ADINTEL_DATA=/tmp/work/<slug>` in every command.
 
